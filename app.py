@@ -1,11 +1,14 @@
 import streamlit as st
 import pandas as pd
 import json
+import asyncio
+import sys
 from PIL import Image
 from google import genai
-from mcp_rab_server import calculate_total_rab
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
 
-st.set_page_config(page_title="RAB Kilat Jabodetabek", layout="wide")
+st.set_page_config(page_title="Asisten Pra-Desain", layout="wide")
 
 if "project_data" not in st.session_state:
     st.session_state.project_data = None
@@ -13,12 +16,42 @@ if "hitl_status" not in st.session_state:
     st.session_state.hitl_status = "BELUM_ADA_PROYEK"
 
 st.title("🏗️ Asisten Pra-Desain")
-st.caption("Multi-Agent AI (Gemini Vision) + Model Context Protocol (MCP) + Human-in-the-Loop")
+st.caption("Estimasi Desain & Biaya Renovasi Jabodetabek — End-to-End MCP Agent AI + Human-in-the-Loop")
 
 with st.sidebar:
-    st.header("⚙️ Konfigurasi AI")
-    gemini_key = st.text_input("Google Gemini API Key (Gratis)", type="password", help="Ambil gratis di https://google.com")
-    st.info("💡 **Mode Demo:** Tanpa API Key pun aplikasi tetap berjalan menggunakan simulasi lokal yang terhubung langsung ke **MCP Server Harga Jabodetabek**.")
+    st.header("⚙️ Konfigurasi AI & MCP")
+    gemini_key = st.secrets.get("GEMINI_API_KEY", "") or st.text_input("Google Gemini API Key (Gratis)", type="password")
+    st.success("🔌 **Status Arsitektur:** Terhubung via Protokol MCP (`StdioClient` ↔ `MCPServer`)")
+
+async def run_mcp_budget_agent(region: str, budget: int, work_items: list):
+    server_params = StdioServerParameters(
+        command=sys.executable,
+        args=list(("mcp_rab_server.py",)),
+    )
+    async with stdio_client(server_params) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            
+            mcp_tools = await session.list_tools()
+            tool_names = list((t.name for t in mcp_tools.tools))
+
+            tier = "Standard"
+            mcp_result = await session.call_tool(
+                "calculate_total_rab",
+                arguments={"region": region, "tier": tier, "items": work_items}
+            )
+            rab_data = json.loads(mcp_result.content[0].text)
+
+            if rab_data.get("grand_total", 0) > budget:
+                tier = "Ekonomis"
+                mcp_result = await session.call_tool(
+                    "calculate_total_rab",
+                    arguments={"region": region, "tier": tier, "items": work_items}
+                )
+                rab_data = json.loads(mcp_result.content[0].text)
+
+            rab_data["mcp_tools_detected"] = tool_names
+            return rab_data
 
 tab_klien, tab_arsitek = st.tabs(("👤 1. Tampilan Klien (Pengajuan)", "👷 2. Portal Mitra Arsitek (HITL)"))
 
@@ -68,18 +101,14 @@ with tab_klien:
                             f"Jika ada foto terlampir, sesuaikan saran dengan kondisi di foto tersebut. "
                             f"Berikan 3 poin rekomendasi singkat (Dinding, Lantai, Pencahayaan). Jangan sebut harga."
                         )
-                        if image:
-                            contents = list((prompt, image))
-                        else:
-                            contents = list((prompt,))
-                            
+                        contents = list((prompt, image)) if image else list((prompt,))
                         response = client.models.generate_content(
                             model="gemini-2.5-flash",
                             contents=contents
                         )
                         concept_text = response.text
                     except Exception as e:
-                        concept_text = f"**Rekomendasi Konsep ({style}):** Penataan optimal untuk {room_type} dengan pencahayaan warm-white. *(Fallback simulasi: {e})*"
+                        concept_text = f"**Rekomendasi Konsep ({style}):** Penataan optimal untuk {room_type}. *(Fallback: {e})*"
                 else:
                     concept_text = (
                         f"**Rekomendasi Konsep ({style}):**\n"
@@ -88,13 +117,8 @@ with tab_klien:
                         f"- **Pencahayaan:** Plafon gypsum rata dengan {titik_lampu} titik downlight LED warm-white."
                     )
 
-            with st.spinner(f"2/3 Budget Agent menarik harga lokal {region} lewat MCP Server..."):
-                selected_tier = "Standard"
-                rab_json = json.loads(calculate_total_rab(region=region, tier=selected_tier, items=work_items))
-                
-                if rab_json.get("grand_total", 0) > budget:
-                    selected_tier = "Ekonomis"
-                    rab_json = json.loads(calculate_total_rab(region=region, tier=selected_tier, items=work_items))
+            with st.spinner(f"2/3 Budget Agent berkomunikasi dengan MCP Server ({region})..."):
+                rab_json = asyncio.run(run_mcp_budget_agent(region, budget, work_items))
 
                 st.session_state.project_data = {
                     "region": region,
@@ -115,6 +139,7 @@ with tab_klien:
             else:
                 st.success("✅ **Status: Terverifikasi oleh Mitra Arsitek!** Dokumen siap digunakan.")
 
+            st.caption(f"🛠️ MCP Tools aktif yang dipanggil sesi ini: `{', '.join(rab.get('mcp_tools_detected', list()))}`")
             st.markdown(data.get("concept"))
             st.divider()
             st.markdown(f"**Rincian RAB Lokal ({data.get('region')} — Tier {rab.get('tier')}):**")
@@ -148,7 +173,7 @@ with tab_arsitek:
 
         col_btn1, col_btn2 = st.columns(2)
         if col_btn1.button("🔄 Hitung Ulang via MCP Server", use_container_width=True):
-            updated_rab = json.loads(calculate_total_rab(region=data.get("region"), tier=rab.get("tier"), items=edited_items))
+            updated_rab = asyncio.run(run_mcp_budget_agent(data.get("region"), data.get("budget"), edited_items))
             st.session_state.project_data["rab"] = updated_rab
             st.rerun()
 
