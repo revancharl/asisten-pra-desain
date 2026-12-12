@@ -7,23 +7,25 @@ from PIL import Image
 from google import genai
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from mcp_rab_server import FURNITURE_CATALOG
 
-st.set_page_config(page_title="Asisten Pra-Desain", layout="wide")
+st.set_page_config(page_title="Asisten Pra-Desain | AI Room & Furniture Fit-Checker", layout="wide")
 
-if "project_data" not in st.session_state:
-    st.session_state.project_data = None
+if "fit_result" not in st.session_state:
+    st.session_state.fit_result = None
 if "hitl_status" not in st.session_state:
-    st.session_state.hitl_status = "BELUM_ADA_PROYEK"
+    st.session_state.hitl_status = "MENUNGGU_KURASI"
 
-st.title("🏗️ Asisten Pra-Desain")
-st.caption("Estimasi Desain & Biaya Renovasi Jabodetabek — End-to-End MCP Agent AI + Human-in-the-Loop")
+st.title("🛋️ Asisten Pra-Desain — AI Furniture & Room Fit-Checker")
+st.caption("Foto Ruanganmu → Coba Padu Padan Furnitur → Cek Kecocokan Tata Letak, Warna, & Total Belanja via MCP")
 
 with st.sidebar:
     st.header("⚙️ Konfigurasi AI & MCP")
     gemini_key = st.secrets.get("GEMINI_API_KEY", "") or st.text_input("Google Gemini API Key (Gratis)", type="password")
-    st.success("🔌 **Status Arsitektur:** Terhubung via Protokol MCP (`StdioClient` ↔ `MCPServer`)")
+    st.success("🔌 **Koneksi MCP Aktif:** `StdioClient` ↔ `Asisten-Pra-Desain-Furniture-MCP`")
+    st.info("💡 **Tips Demo:** Unggah foto ruang tamu/kamar, lalu centang furnitur yang ingin dicoba. AI akan menilai kecocokan warna & tata letaknya langsung dari fotomu!")
 
-async def run_mcp_budget_agent(region: str, budget: int, work_items: list):
+async def call_mcp_furniture_evaluator(region: str, room_area_m2: float, selected_skus: list):
     server_params = StdioServerParameters(
         command=sys.executable,
         args=list(("mcp_rab_server.py",)),
@@ -31,153 +33,145 @@ async def run_mcp_budget_agent(region: str, budget: int, work_items: list):
     async with stdio_client(server_params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
-            
             mcp_tools = await session.list_tools()
             tool_names = list((t.name for t in mcp_tools.tools))
 
-            tier = "Standard"
-            mcp_result = await session.call_tool(
-                "calculate_total_rab",
-                arguments={"region": region, "tier": tier, "items": work_items}
+            res = await session.call_tool(
+                "evaluate_furniture_bundle",
+                arguments={
+                    "region": region,
+                    "room_area_m2": room_area_m2,
+                    "selected_skus": selected_skus
+                }
             )
-            rab_data = json.loads(mcp_result.content[0].text)
+            data = json.loads(res.content[0].text)
+            data["mcp_tools_used"] = tool_names
+            return data
 
-            if rab_data.get("grand_total", 0) > budget:
-                tier = "Ekonomis"
-                mcp_result = await session.call_tool(
-                    "calculate_total_rab",
-                    arguments={"region": region, "tier": tier, "items": work_items}
-                )
-                rab_data = json.loads(mcp_result.content[0].text)
+tab_client, tab_stylist = st.tabs(("📸 1. Coba Furnitur di Ruanganmu", "🎨 2. Kurasi Desainer Interior (HITL)"))
 
-            rab_data["mcp_tools_detected"] = tool_names
-            return rab_data
+with tab_client:
+    col_left, col_right = st.columns((1, 1.25))
 
-tab_klien, tab_arsitek = st.tabs(("👤 1. Tampilan Klien (Pengajuan)", "👷 2. Portal Mitra Arsitek (HITL)"))
-
-with tab_klien:
-    col1, col2 = st.columns((1, 1.2))
-    
-    with col1:
-        st.subheader("Detail Ruangan & Anggaran")
-        uploaded_file = st.file_uploader("Unggah Foto Ruangan Eksisting", type=("jpg", "jpeg", "png"))
+    with col_left:
+        st.subheader("1. Foto Ruangan & Lokasi")
+        uploaded_file = st.file_uploader("Unggah Foto Ruang Tamu / Kamar Eksisting", type=("jpg", "jpeg", "png"))
         image = None
         if uploaded_file:
             image = Image.open(uploaded_file)
-            st.image(image, caption="Foto Ruangan Klien", use_container_width=True)
-            
-        region = st.selectbox("Lokasi Proyek (Jabodetabek)", ("Bogor", "Jakarta", "Depok", "Tangerang", "Bekasi"))
-        room_type = st.selectbox("Jenis Ruangan", ("Kamar Kos (3x4 m)", "Kamar Tidur Utama (4x4 m)", "Ruang Kafe / Ritel Mikro (5x6 m)"))
-        style = st.selectbox("Gaya Desain Diinginkan", ("Minimalis Modern", "Japandi Warm", "Industrial Hemat"))
-        budget = st.slider("Batas Anggaran Maksimal (Rp)", min_value=5000000, max_value=50000000, value=15000000, step=1000000, format="Rp %d")
-        
-        submit_btn = st.button("🚀 Analisis Foto & Hitung RAB via MCP", type="primary", use_container_width=True)
+            st.image(image, caption="Foto Ruangan Eksisting", use_container_width=True)
 
-    with col2:
-        st.subheader("Hasil Pemrosesan AI Agent + MCP")
-        if submit_btn:
-            with st.spinner("1/3 Spatial Agent menganalisis ruangan..."):
-                if "3x4" in room_type:
-                    luas_lantai, luas_dinding, titik_lampu, luas_aksen = 12.0, 32.0, 2, 4.0
-                elif "4x4" in room_type:
-                    luas_lantai, luas_dinding, titik_lampu, luas_aksen = 16.0, 38.0, 4, 6.0
-                else:
-                    luas_lantai, luas_dinding, titik_lampu, luas_aksen = 30.0, 52.0, 6, 8.0
+        c_loc, c_area = st.columns(2)
+        region = c_loc.selectbox("Kota Pengiriman (Jabodetabek)", ("Bogor", "Jakarta", "Depok", "Tangerang", "Bekasi"))
+        room_area = c_area.number_input("Perkiraan Luas Ruang (m²)", min_value=6.0, max_value=100.0, value=12.0, step=1.0)
+        budget = st.slider("Batas Budget Belanja Furnitur (Rp)", min_value=1000000, max_value=25000000, value=5000000, step=500000, format="Rp %d")
 
-                work_items = list((
-                    {"work_code": "PEK-CAT-DINDING", "volume": luas_dinding},
-                    {"work_code": "PEK-LNT-VINYL", "volume": luas_lantai},
-                    {"work_code": "PEK-PLF-GYPSUM", "volume": luas_lantai},
-                    {"work_code": "PEK-LST-LAMPU", "volume": titik_lampu},
-                    {"work_code": "PEK-PRT-KISI", "volume": luas_aksen},
-                ))
+        st.subheader("2. Pilih Furnitur yang Mau Dicoba")
+        sku_options = list(FURNITURE_CATALOG.keys())
+        selected_skus = st.multiselect(
+            "Pilih satu atau beberapa item dari katalog:",
+            options=sku_options,
+            default=list(("FUR-SOFA-2S", "FUR-MEJA-KOPI", "FUR-KARPET-NORDIC")),
+            format_func=lambda x: f"{FURNITURE_CATALOG[x]['name']} — Rp {FURNITURE_CATALOG[x]['price']:,.0f} ({FURNITURE_CATALOG[x]['dimensions_cm']} cm)"
+        )
 
-                if gemini_key:
-                    try:
-                        client = genai.Client(api_key=gemini_key)
-                        prompt = (
-                            f"Kamu adalah Spatial Concept Agent arsitek interior. Analisis ruangan {room_type} "
-                            f"di {region} dengan gaya {style} dan budget maksimal Rp{budget:,}. "
-                            f"Jika ada foto terlampir, sesuaikan saran dengan kondisi di foto tersebut. "
-                            f"Berikan 3 poin rekomendasi singkat (Dinding, Lantai, Pencahayaan). Jangan sebut harga."
-                        )
-                        contents = list((prompt, image)) if image else list((prompt,))
-                        response = client.models.generate_content(
-                            model="gemini-2.5-flash",
-                            contents=contents
-                        )
-                        concept_text = response.text
-                    except Exception as e:
-                        concept_text = f"**Rekomendasi Konsep ({style}):** Penataan optimal untuk {room_type}. *(Fallback: {e})*"
-                else:
-                    concept_text = (
-                        f"**Rekomendasi Konsep ({style}):**\n"
-                        f"- **Zonasi & Dinding:** Cat warna terang (luas ±{luas_dinding} m²) dipadukan aksen WPC Wood Panel ({luas_aksen} m²).\n"
-                        f"- **Lantai:** Pemasangan lantai SPC/Vinyl motif kayu ({luas_lantai} m²).\n"
-                        f"- **Pencahayaan:** Plafon gypsum rata dengan {titik_lampu} titik downlight LED warm-white."
-                    )
+        check_btn = st.button("✨ Cek Kecocokan Tata Letak, Warna & Harga via MCP", type="primary", use_container_width=True)
 
-            with st.spinner(f"2/3 Budget Agent berkomunikasi dengan MCP Server ({region})..."):
-                rab_json = asyncio.run(run_mcp_budget_agent(region, budget, work_items))
-
-                st.session_state.project_data = {
-                    "region": region,
-                    "room_type": room_type,
-                    "style": style,
-                    "budget": budget,
-                    "concept": concept_text,
-                    "rab": rab_json
-                }
-                st.session_state.hitl_status = "MENUNGGU_VALIDASI_ARSITEK"
-
-        if st.session_state.project_data:
-            data = st.session_state.project_data
-            rab = data.get("rab")
-            
-            if st.session_state.hitl_status == "MENUNGGU_VALIDASI_ARSITEK":
-                st.warning("⏳ **Status: Menunggu Validasi Mitra Arsitek (HITL)** — Sedang ditinjau arsitek lokal sebelum final.")
+    with col_right:
+        st.subheader("Hasil Analisis AI Stylist & Katalog MCP")
+        if check_btn:
+            if not selected_skus:
+                st.error("Silakan pilih minimal 1 furnitur dari katalog terlebih dahulu.")
             else:
-                st.success("✅ **Status: Terverifikasi oleh Mitra Arsitek!** Dokumen siap digunakan.")
+                with st.spinner("1/2 Budget & Catalog Agent menarik dimensi & ongkir dari MCP Server..."):
+                    mcp_eval = asyncio.run(call_mcp_furniture_evaluator(region, room_area, selected_skus))
 
-            st.caption(f"🛠️ MCP Tools aktif yang dipanggil sesi ini: `{', '.join(rab.get('mcp_tools_detected', list()))}`")
-            st.markdown(data.get("concept"))
+                with st.spinner("2/2 Interior Vision Agent menganalisis tata letak & harmoni warna foto..."):
+                    items_desc = "\n".join(
+                        list((f"- {i['name']} (Ukuran: {i['dimensions_cm']} cm, Warna: {i['color_tone']})" for i in mcp_eval["items"]))
+                    )
+                    if gemini_key:
+                        try:
+                            client = genai.Client(api_key=gemini_key)
+                            prompt = (
+                                f"Kamu adalah AI Interior Stylist seperti fitur IKEA Place. "
+                                f"Klien memiliki ruangan seluas {room_area} m2 di {region} dengan okupansi furnitur {mcp_eval['room_occupancy_percent']}% ({mcp_eval['space_status']}). "
+                                f"Klien ingin menaruh furnitur berikut:\n{items_desc}\n\n"
+                                f"Jika foto ruangan dilampirkan, amati warna dinding, lantai, dan pencahayaan di foto tersebut. "
+                                f"Berikan penilaian terstruktur:\n"
+                                f"1. **Skor Kecocokan (0-100%) & Kesimpulan Singkat**\n"
+                                f"2. **Analisis Harmoni Warna & Pencahayaan** (cocok atau kontras dengan ruangan di foto)\n"
+                                f"3. **Saran Tata Letak & Posisi Penempatan** (sisi mana sebaiknya sofa/meja ditaruh agar alur jalan lega)."
+                            )
+                            contents = list((prompt, image)) if image else list((prompt,))
+                            response = client.models.generate_content(
+                                model="gemini-2.5-flash",
+                                contents=contents
+                            )
+                            stylist_review = response.text
+                        except Exception as e:
+                            stylist_review = f"**Skor Kecocokan: 85% (Layak Ditempatkan)**\n- **Tata Letak:** Dengan okupansi {mcp_eval['room_occupancy_percent']}%, furnitur masih menyisakan ruang gerak yang nyaman. *(Fallback: {e})*"
+                    else:
+                        stylist_review = (
+                            f"**Skor Kecocokan: 88% — Sangat Direkomendasikan!**\n"
+                            f"- **Analisis Warna:** Palet netral hangat dari furnitur pilihan mudah menyatu dengan warna dinding ruangan standar tanpa membuat ruangan terasa sempit.\n"
+                            f"- **Saran Tata Letak:** Tempatkan sofa merapat ke sisi dinding terpanjang, letakkan karpet menjorok 20 cm di bawah kaki depan sofa, dan beri jarak 45 cm antara sofa dengan meja kopi untuk ruang kaki.\n"
+                            f"- **Status Ruang:** {mcp_eval['space_status']}."
+                        )
+
+                st.session_state.fit_result = {
+                    "region": region,
+                    "room_area": room_area,
+                    "budget": budget,
+                    "eval": mcp_eval,
+                    "review": stylist_review
+                }
+                st.session_state.hitl_status = "MENUNGGU_KURASI"
+
+        if st.session_state.fit_result:
+            res_data = st.session_state.fit_result
+            ev = res_data["eval"]
+
+            if st.session_state.hitl_status == "MENUNGGU_KURASI":
+                st.warning("⏳ **Status: Draf AI Siap (Menunggu Kurasi Desainer HITL)**")
+            else:
+                st.success("✅ **Status: Terverifikasi Desainer Interior!** Siap dipesan.")
+
+            st.caption(f"🛠️ MCP Tools dipanggil: `{', '.join(ev.get('mcp_tools_used', list()))}`")
+            st.markdown(res_data["review"])
             st.divider()
-            st.markdown(f"**Rincian RAB Lokal ({data.get('region')} — Tier {rab.get('tier')}):**")
-            
-            df = pd.DataFrame(rab.get("items"))
-            df_display = df.loc[:, ("work_name", "volume", "unit", "unit_price", "total_price")].copy()
-            df_display.columns = list(("Uraian Pekerjaan", "Vol", "Sat", "Harga Satuan (Rp)", "Total (Rp)"))
-            st.dataframe(df_display, use_container_width=True, hide_index=True)
 
+            # Metrik Proporsi Ruang & Anggaran
             m1, m2, m3 = st.columns(3)
-            m1.metric("Subtotal Pekerjaan", f"Rp {rab.get('subtotal'):,.0f}")
-            m2.metric("Kontingensi (10%)", f"Rp {rab.get('contingency_10_percent'):,.0f}")
-            m3.metric("Total Estimasi RAB", f"Rp {rab.get('grand_total'):,.0f}", delta=f"Sisa Budget: Rp {data.get('budget') - rab.get('grand_total'):,.0f}")
+            m1.metric("Keterisian Ruang", f"{ev['room_occupancy_percent']}%", delta=ev["space_status"].split("(")[0].strip())
+            m2.metric("Ongkir & Rakit Lokal", f"Rp {ev['shipping_and_assembly']:,.0f}", delta=res_data["region"])
+            sisa = res_data["budget"] - ev["grand_total"]
+            m3.metric("Total Belanja + Ongkir", f"Rp {ev['grand_total']:,.0f}", delta=f"Sisa Budget: Rp {sisa:,.0f}")
 
-with tab_arsitek:
-    st.subheader("👷 Dasbor Kurasi & Validasi Arsitek (Human-in-the-Loop)")
-    if not st.session_state.project_data:
-        st.info("Belum ada pengajuan masuk dari klien. Silakan buat pengajuan di Tab 1 terlebih dahulu.")
+            st.markdown("**Daftar Belanja & Dimensi Produk (Data Real-Time dari MCP Server):**")
+            df = pd.DataFrame(ev["items"])
+            df_show = df.loc[:, ("name", "dimensions_cm", "color_tone", "price")].copy()
+            df_show.columns = list(("Nama Produk", "Dimensi (PxLxT cm)", "Palet Warna", "Harga (Rp)"))
+            st.dataframe(df_show, use_container_width=True, hide_index=True)
+
+with tab_stylist:
+    st.subheader("🎨 Portal Kurasi Desainer Interior (Human-in-the-Loop)")
+    if not st.session_state.fit_result:
+        st.info("Belum ada ruangan yang dianalisis. Silakan unggah foto dan pilih furnitur di Tab 1 terlebih dahulu.")
     else:
-        data = st.session_state.project_data
-        rab = data.get("rab")
-        st.write(f"**Proyek Masuk:** {data.get('room_type')} | **Lokasi:** {data.get('region')} | **Budget Klien:** Rp {data.get('budget'):,.0f}")
+        res_data = st.session_state.fit_result
+        ev = res_data["eval"]
+        st.write(f"**Ruangan Klien:** Luas {res_data['room_area']} m² di **{res_data['region']}** | **Budget:** Rp {res_data['budget']:,.0f}")
 
-        edited_items = list()
-        for idx, item in enumerate(rab.get("items")):
-            c1, c2, c3 = st.columns((3, 1, 1))
-            c1.text(f"{item.get('work_code')} - {item.get('work_name')}")
-            new_vol = c2.number_input(f"Volume ({item.get('unit')})", value=float(item.get("volume")), min_value=0.0, step=1.0, key=f"vol_{idx}")
-            c3.text(f"Rp {item.get('unit_price'):,.0f}/{item.get('unit')}")
-            edited_items.append({"work_code": item.get("work_code"), "volume": new_vol})
+        current_skus = list((i["sku"] for i in ev["items"]))
+        updated_skus = st.multiselect(
+            "Desainer dapat menambah/mengganti rekomendasi produk agar lebih pas dengan foto ruangan klien:",
+            options=list(FURNITURE_CATALOG.keys()),
+            default=current_skus,
+            format_func=lambda x: f"{FURNITURE_CATALOG[x]['name']} (Rp {FURNITURE_CATALOG[x]['price']:,.0f})"
+        )
 
-        col_btn1, col_btn2 = st.columns(2)
-        if col_btn1.button("🔄 Hitung Ulang via MCP Server", use_container_width=True):
-            updated_rab = asyncio.run(run_mcp_budget_agent(data.get("region"), data.get("budget"), edited_items))
-            st.session_state.project_data["rab"] = updated_rab
-            st.rerun()
+        architect_note = st.text_area("Catatan Tambahan Desainer untuk Klien:", value="Posisi sofa sudah ideal menghadap sumber cahaya alami. Disarankan menambah bantal aksen warna terakota agar lebih hidup.")
 
-        if col_btn2.button("✅ Setujui & Kirim ke Klien (Approve HITL)", type="primary", use_container_width=True):
-            st.session_state.hitl_status = "DISETUJUI_ARSITEK"
-            st.success("Dokumen berhasil diverifikasi! Silakan cek perubahan status di Tab Klien.")
-            st.rerun()
+        c_b1, c_b2 = st.columns(2)
+        if c_b1.button("🔄 Update Katalog & Ongkir via MCP", use_container_width=True):
