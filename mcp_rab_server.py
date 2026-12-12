@@ -1,114 +1,133 @@
 from mcp.server.mcpserver import MCPServer
 import json
 
-mcp = MCPServer("RAB-Kilat-Jabodetabek")
+mcp = MCPServer("Asisten-Pra-Desain-Furniture-MCP")
 
-JABODETABEK_PRICES = {
-    "PEK-CAT-DINDING": {
-        "name": "Pengecatan Dinding Interior (2 Lapis)",
-        "unit": "m2",
-        "prices": {
-            "Jakarta": {"Ekonomis": 38000, "Standard": 52000, "Premium": 75000},
-            "Bogor": {"Ekonomis": 32000, "Standard": 45000, "Premium": 65000},
-            "Depok": {"Ekonomis": 34000, "Standard": 47000, "Premium": 68000},
-            "Tangerang": {"Ekonomis": 35000, "Standard": 48000, "Premium": 70000},
-            "Bekasi": {"Ekonomis": 34000, "Standard": 47000, "Premium": 68000},
-        }
+# Database Katalog Furnitur Lokal Jabodetabek (Dimensi dalam cm, Harga dalam Rupiah)
+FURNITURE_CATALOG = {
+    "FUR-SOFA-2S": {
+        "name": "Sofa Minimalis 2-Seater (Linen Cream/Grey)",
+        "category": "Sofa",
+        "dimensions_cm": "150 x 80 x 82",
+        "footprint_m2": 1.20,
+        "color_tone": "Netral Hangat (Cream / Abu Muda)",
+        "price": 2450000
     },
-    "PEK-LNT-VINYL": {
-        "name": "Pemasangan Lantai Vinyl / SPC + Underlayer",
-        "unit": "m2",
-        "prices": {
-            "Jakarta": {"Ekonomis": 185000, "Standard": 245000, "Premium": 340000},
-            "Bogor": {"Ekonomis": 165000, "Standard": 220000, "Premium": 310000},
-            "Depok": {"Ekonomis": 170000, "Standard": 225000, "Premium": 315000},
-            "Tangerang": {"Ekonomis": 175000, "Standard": 230000, "Premium": 320000},
-            "Bekasi": {"Ekonomis": 170000, "Standard": 225000, "Premium": 315000},
-        }
+    "FUR-SOFA-L": {
+        "name": "Sofa L-Shape Sudut Compact (Velvet Sage/Beige)",
+        "category": "Sofa",
+        "dimensions_cm": "210 x 145 x 85",
+        "footprint_m2": 2.40,
+        "color_tone": "Earth Tone (Sage Green / Beige)",
+        "price": 4200000
     },
-    "PEK-PLF-GYPSUM": {
-        "name": "Plafon Gypsum Rangka Hollow + Cat",
-        "unit": "m2",
-        "prices": {
-            "Jakarta": {"Ekonomis": 145000, "Standard": 180000, "Premium": 230000},
-            "Bogor": {"Ekonomis": 125000, "Standard": 155000, "Premium": 200000},
-            "Depok": {"Ekonomis": 130000, "Standard": 160000, "Premium": 210000},
-            "Tangerang": {"Ekonomis": 135000, "Standard": 165000, "Premium": 215000},
-            "Bekasi": {"Ekonomis": 130000, "Standard": 160000, "Premium": 210000},
-        }
+    "FUR-MEJA-KOPI": {
+        "name": "Meja Kopi Kayu Oak & Rangka Besi",
+        "category": "Meja",
+        "dimensions_cm": "100 x 50 x 42",
+        "footprint_m2": 0.50,
+        "color_tone": "Natural Wood & Hitam Matte",
+        "price": 850000
     },
-    "PEK-LST-LAMPU": {
-        "name": "Instalasi Titik Lampu & Downlight LED",
-        "unit": "titik",
-        "prices": {
-            "Jakarta": {"Ekonomis": 180000, "Standard": 250000, "Premium": 380000},
-            "Bogor": {"Ekonomis": 150000, "Standard": 210000, "Premium": 320000},
-            "Depok": {"Ekonomis": 160000, "Standard": 220000, "Premium": 340000},
-            "Tangerang": {"Ekonomis": 165000, "Standard": 225000, "Premium": 350000},
-            "Bekasi": {"Ekonomis": 160000, "Standard": 220000, "Premium": 340000},
-        }
+    "FUR-KARPET-NORDIC": {
+        "name": "Karpet Bulu Halus Motif Geometris Nordic",
+        "category": "Karpet",
+        "dimensions_cm": "160 x 230 x 1",
+        "footprint_m2": 3.68,
+        "color_tone": "Putih Gading & Garis Abu",
+        "price": 620000
     },
-    "PEK-PRT-KISI": {
-        "name": "Aksen Kisi-Kisi WPC / Wood Panel Dinding",
-        "unit": "m2",
-        "prices": {
-            "Jakarta": {"Ekonomis": 320000, "Standard": 450000, "Premium": 620000},
-            "Bogor": {"Ekonomis": 280000, "Standard": 390000, "Premium": 550000},
-            "Depok": {"Ekonomis": 290000, "Standard": 410000, "Premium": 570000},
-            "Tangerang": {"Ekonomis": 300000, "Standard": 420000, "Premium": 580000},
-            "Bekasi": {"Ekonomis": 290000, "Standard": 410000, "Premium": 570000},
-        }
+    "FUR-LAMPU-ARC": {
+        "name": "Standing Lamp Minimalis Warm White",
+        "category": "Pencahayaan",
+        "dimensions_cm": "35 x 35 x 165",
+        "footprint_m2": 0.12,
+        "color_tone": "Kuning Emas / Hitam",
+        "price": 480000
+    },
+    "FUR-RAK-TV": {
+        "name": "Credenza / Rak TV Japandi Kayu Sungkai",
+        "category": "Penyimpanan",
+        "dimensions_cm": "140 x 40 x 50",
+        "footprint_m2": 0.56,
+        "color_tone": "Kayu Terang Natural",
+        "price": 1350000
     }
 }
 
-@mcp.tool()
-def search_work_catalog() -> str:
-    """Mengambil daftar kode pekerjaan renovasi yang tersedia."""
-    catalog = [
-        {"work_code": code, "work_name": info["name"], "unit": info["unit"]}
-        for code, info in JABODETABEK_PRICES.items()
-    ]
-    return json.dumps(catalog, indent=2)
+# Tarif Ongkir & Jasa Perakitan Lokal Jabodetabek
+SHIPPING_RATES = {
+    "Bogor": 150000,
+    "Jakarta": 200000,
+    "Depok": 175000,
+    "Tangerang": 225000,
+    "Bekasi": 200000
+}
 
 @mcp.tool()
-def calculate_total_rab(region: str, tier: str, items: list) -> str:
-    """Menghitung RAB deterministik berdasarkan wilayah Jabodetabek dan tier material."""
-    if region not in ("Jakarta", "Bogor", "Depok", "Tangerang", "Bekasi"):
-        return json.dumps({"error": f"Wilayah {region} tidak didukung."})
-    
-    if tier not in ("Ekonomis", "Standard", "Premium"):
-        tier = "Standard"
+def list_furniture_catalog() -> str:
+    """Mengambil seluruh daftar katalog furnitur beserta dimensi dan harganya."""
+    items = list()
+    for code, info in FURNITURE_CATALOG.items():
+        items.append({
+            "sku": code,
+            "name": info["name"],
+            "category": info["category"],
+            "dimensions_cm": info["dimensions_cm"],
+            "color_tone": info["color_tone"],
+            "price": info["price"]
+        })
+    return json.dumps(items, indent=2)
 
-    breakdown = list()
+@mcp.tool()
+def evaluate_furniture_bundle(region: str, room_area_m2: float, selected_skus: list) -> str:
+    """
+    Menghitung total biaya belanja furnitur + ongkir lokal Jabodetabek,
+    serta mengevaluasi rasio keterisian ruang (space occupancy) secara deterministik.
+    """
+    if region not in SHIPPING_RATES:
+        region = "Bogor"
+
+    cart = list()
     subtotal = 0
+    total_footprint = 0.0
 
-    for item in items:
-        code = item.get("work_code")
-        vol = float(item.get("volume", 0))
-        if code in JABODETABEK_PRICES and vol > 0:
-            work_info = JABODETABEK_PRICES[code]
-            unit_price = work_info["prices"][region][tier]
-            total_item = unit_price * vol
-            subtotal += total_item
-            breakdown.append({
-                "work_code": code,
-                "work_name": work_info["name"],
-                "volume": vol,
-                "unit": work_info["unit"],
-                "unit_price": unit_price,
-                "total_price": total_item
+    for sku in selected_skus:
+        if sku in FURNITURE_CATALOG:
+            item = FURNITURE_CATALOG[sku]
+            subtotal += item["price"]
+            # Karpet tidak mengurangi area jalan, hanya furnitur berdiri
+            if item["category"] != "Karpet":
+                total_footprint += item["footprint_m2"]
+            cart.append({
+                "sku": sku,
+                "name": item["name"],
+                "dimensions_cm": item["dimensions_cm"],
+                "color_tone": item["color_tone"],
+                "price": item["price"]
             })
 
-    contingency = subtotal * 0.10
-    grand_total = subtotal + contingency
+    shipping_fee = SHIPPING_RATES[region] if len(cart) > 0 else 0
+    grand_total = subtotal + shipping_fee
+    occupancy_pct = round((total_footprint / max(room_area_m2, 1.0)) * 100, 1)
+
+    # Penilaian ergonomi ruang otomatis
+    if occupancy_pct <= 35:
+        space_status = "Sangat Lega (Alur jalan sangat nyaman)"
+    elif occupancy_pct <= 55:
+        space_status = "Proporsional (Ideal untuk ruang keluarga/tamu)"
+    else:
+        space_status = "Terlalu Padat (Disarankan kurangi ukuran furnitur)"
 
     return json.dumps({
         "region": region,
-        "tier": tier,
-        "items": breakdown,
-        "subtotal": subtotal,
-        "contingency_10_percent": contingency,
-        "grand_total": grand_total
+        "items": cart,
+        "subtotal_furniture": subtotal,
+        "shipping_and_assembly": shipping_fee,
+        "grand_total": grand_total,
+        "total_footprint_m2": round(total_footprint, 2),
+        "room_occupancy_percent": occupancy_pct,
+        "space_status": space_status
     }, indent=2)
 
 if __name__ == "__main__":
